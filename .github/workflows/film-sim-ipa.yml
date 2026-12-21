@@ -1,0 +1,74 @@
+name: Build Film Sim (.ipa)
+
+# Builds an unsigned .ipa for sideloading (Sideloadly / AltStore sign it with your Apple ID).
+on:
+  push:
+    paths:
+      - "FilmSimulator/**"
+      - ".github/workflows/film-sim-ipa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: film-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FilmSimulator/FilmSimulator.xcodeproj \
+            -target FilmSimulator \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee build.log | grep -E "error:|warning: .*FilmSimulator/|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Release-iphoneos/FilmSimulator.app
+
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/FilmSimulator.app Payload/
+          zip -qry FilmSimulator.ipa Payload
+          ls -lh FilmSimulator.ipa
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Publish download (GitHub Release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: film-sim-latest
+          name: Film Sim (latest build)
+          prerelease: true
+          make_latest: false
+          target_commitish: ${{ github.sha }}
+          body: |
+            ไฟล์ล่าสุดของแอพ Film Sim สำหรับ sideload
+            ดาวน์โหลด FilmSimulator.ipa ด้านล่าง แล้วติดตั้งด้วย Sideloadly บน Windows
+            Build from ${{ github.sha }}
+          files: FilmSimulator.ipa
